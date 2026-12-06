@@ -10,7 +10,7 @@ import { Meter, Panel, PanelTitle } from '@/components/Panel';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { todayISO } from '@/lib/dates';
 import { dayLabel, money, monthLabel } from '@/lib/format';
-import { CATEGORIES, canClose, reconRows, savedTotal, type Derived, type Month } from '@/lib/model';
+import { CATEGORIES, canClose, drawName, drawToLabel, reconRows, savingsBalance, type Derived, type Month } from '@/lib/model';
 import { cn } from '@/lib/utils';
 import { useStore, useUndoable } from '@/state/store';
 
@@ -92,7 +92,7 @@ export function ReviewView({ m, d, onCloseMonth, onLoans }: { m: Month; d: Deriv
               {m.saved == null && (
                 <p className="mt-2 text-sm text-muted-foreground">মাস বন্ধ করার সময় আসলে কত জমলো সেটা লেখা হবে।</p>
               )}
-              <p className="mt-3 text-sm text-muted-foreground">সব মাস মিলিয়ে জমেছে {money(savedTotal(state))}</p>
+              <p className="mt-3 text-sm text-muted-foreground">সঞ্চয়ে এখন আছে {money(savingsBalance(state))}</p>
             </div>
             <div>
               <div className="flex h-3 gap-0.5 overflow-hidden rounded-full bg-track">
@@ -106,8 +106,13 @@ export function ReviewView({ m, d, onCloseMonth, onLoans }: { m: Month; d: Deriv
                 <Figure label="খরচ" value={money(d.actual)} dot="color-mix(in srgb, var(--muted-foreground) 60%, transparent)" />
                 <Figure label={d.isCurrent ? 'বাকি' : 'থাকল'} value={money(left)} dot="color-mix(in srgb, var(--primary) 35%, transparent)" bad={left < 0} />
               </div>
-              {d.carry !== 0 && (
-                <p className="mt-3 text-xs text-muted-foreground">আগের মাস থেকে {money(d.carry)} ধরে</p>
+              {(d.carry !== 0 || d.fromSavings > 0) && (
+                <p className="mt-3 text-xs text-muted-foreground">
+                  {[
+                    d.carry !== 0 ? 'আগের মাস থেকে ' + money(d.carry) : '',
+                    d.fromSavings > 0 ? 'সঞ্চয় থেকে আনা ' + money(d.fromSavings) : ''
+                  ].filter(Boolean).join(' আর ')} ধরে
+                </p>
               )}
             </div>
           </div>
@@ -164,6 +169,8 @@ export function ReviewView({ m, d, onCloseMonth, onLoans }: { m: Month; d: Deriv
           />
         </Panel>
 
+        {m.draws.length > 0 && <Draws m={m} />}
+
         <Panel className="lg:col-span-2">
           <PanelTitle>{monthLabel(state.activeMonth)}র সব লেখা</PanelTitle>
           {m.incomes.some((x) => x.date) && (
@@ -182,6 +189,36 @@ export function ReviewView({ m, d, onCloseMonth, onLoans }: { m: Month; d: Deriv
         </Panel>
       </div>
     </>
+  );
+}
+
+/* Savings taken out this month, each one removable. */
+function Draws({ m }: { m: Month }) {
+  const run = useUndoable();
+  return (
+    <Panel className="lg:col-span-2">
+      <PanelTitle>সঞ্চয় থেকে নেওয়া</PanelTitle>
+      <div className="divide-y rounded-2xl border">
+        {m.draws.map((x) => (
+          <div key={x.id} className="flex items-center gap-3 px-4 py-3 text-sm">
+            <span className="min-w-0 flex-1">
+              <span className="block">{drawName(x)}</span>
+              <span className="block text-xs text-muted-foreground">{dayLabel(x.date)} · {drawToLabel(x.to)}</span>
+            </span>
+            <span className="font-fig font-medium">-{money(x.amount)}</span>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="text-muted-foreground hover:text-danger"
+              aria-label="মুছে ফেলো"
+              onClick={() => run({ type: 'deleteDraw', id: x.id }, 'সঞ্চয় থেকে নেওয়া মুছে ফেলা হয়েছে।')}
+            >
+              <X />
+            </Button>
+          </div>
+        ))}
+      </div>
+    </Panel>
   );
 }
 

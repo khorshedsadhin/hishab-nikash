@@ -41,6 +41,17 @@ export interface Loan {
   from: LoanSource;
 }
 
+/* Savings taken back out: spent directly, or brought into the month's cash. */
+export type DrawTo = 'direct' | 'month';
+
+export interface Draw {
+  id: string;
+  date: string;
+  name: string;
+  amount: number;
+  to: DrawTo;
+}
+
 export interface Check {
   id: string;
   date: string;
@@ -53,6 +64,7 @@ export interface Month {
   budget: Record<string, Line[]>;
   log: LogEntry[];
   loans: Loan[];
+  draws: Draw[];
   reflection: string;
   saved: number | null;
   cashStart: number | null;
@@ -96,6 +108,7 @@ export function makeNewMonth(fromMonth: Month): Month {
     budget,
     log: [],
     loans: [],
+    draws: [],
     reflection: '',
     saved: null,
     cashStart: null,
@@ -117,6 +130,7 @@ export function blankMonth(): Month {
     budget,
     log: [],
     loans: [],
+    draws: [],
     reflection: '',
     saved: null,
     cashStart: null,
@@ -154,6 +168,31 @@ function loanedUpto(m: Month, date: string): number {
 /* The month's savings after loans taken out of them; never below zero. */
 export function savingsHeld(m: Month): number {
   return Math.max(0, m.savingsTarget - lentFrom(m, 'savings'));
+}
+
+/* Savings draws: money taken back out of savings. */
+
+export function drawnTo(m: Month, to: DrawTo): number {
+  return (m.draws || []).reduce((s, x) => s + (x.to === to ? x.amount : 0), 0);
+}
+
+/* Savings moved into the month's cash by `date`. Direct draws never touch cash in hand. */
+function broughtUpto(m: Month, date: string): number {
+  return (m.draws || []).reduce((s, x) => s + (x.to === 'month' && x.date <= date ? x.amount : 0), 0);
+}
+
+export const DRAW_TARGETS: { key: DrawTo; label: string }[] = [
+  { key: 'direct', label: 'সরাসরি খরচ' },
+  { key: 'month', label: 'খরচের টাকায় আনো' }
+];
+
+export function drawToLabel(to: DrawTo): string {
+  return DRAW_TARGETS.find((t) => t.key === to)!.label;
+}
+
+/* The draw's name on its own, with a fallback. */
+export function drawName(draw: Draw): string {
+  return draw.name || 'সঞ্চয় থেকে';
 }
 
 /* Paid back so far: every arrived income linked to the loan, in any month. */
@@ -247,6 +286,7 @@ export function migrateMonth(k: string, m: any): Month {
   });
   if (!Array.isArray(m.log)) m.log = [];
   if (!Array.isArray(m.loans)) m.loans = [];
+  if (!Array.isArray(m.draws)) m.draws = [];
   if (typeof m.reflection !== 'string') m.reflection = '';
   if (typeof m.saved !== 'number') m.saved = null;
   if (typeof m.cashStart !== 'number') m.cashStart = null;
@@ -288,10 +328,10 @@ function spentUpto(m: Month, date: string): number {
   return (m.log || []).reduce((s, e) => s + (e.date <= date ? (e.amount || 0) : 0), 0) + loanedUpto(m, date);
 }
 
-/* Counts income from the day it arrived; assumes `saved` has already left. */
+/* Counts income and savings brought in from the day they arrived; assumes `saved` has already left. */
 export function expectedAt(m: Month, date: string): number | null {
   if (m.cashStart == null) return null;
-  return m.cashStart + receivedUpto(m, date) - spentUpto(m, date) - (m.saved || 0);
+  return m.cashStart + receivedUpto(m, date) + broughtUpto(m, date) - spentUpto(m, date) - (m.saved || 0);
 }
 
 export interface ReconRow {
@@ -320,6 +360,17 @@ export function suggestedCashStart(state: State, monthKey: string): number | nul
 
 export function savedTotal(state: State): number {
   return Object.keys(state.months).reduce((s, k) => s + (state.months[k].saved || 0), 0);
+}
+
+/* What savings holds now: each month's saved amount (or, until it is closed, the savings it
+   holds), up to the current month, minus every draw in every month. */
+export function savingsBalance(state: State): number {
+  const now = todayISO().slice(0, 7);
+  return Object.keys(state.months).reduce((s, k) => {
+    const m = state.months[k];
+    const put = m.saved ?? (k <= now ? savingsHeld(m) : 0);
+    return s + put - drawnTo(m, 'direct') - drawnTo(m, 'month');
+  }, 0);
 }
 
 /* Derived figures for a month. */
@@ -362,6 +413,10 @@ export interface Derived {
   lent: number;
   /* Lent out of savings. */
   lentSavings: number;
+  /* Savings brought into this month's cash. */
+  fromSavings: number;
+  /* Savings spent directly; no budget figure moves. */
+  savingsSpent: number;
   /* Who borrowed from the spendable pool this month. */
   lentNames: string[];
   remaining: number;
@@ -439,7 +494,8 @@ export function derive(m: Month, monthKey: string, carry = 0): Derived {
   });
 
   const income = incomeTotal(m);
-  const spendable = income - m.savingsTarget + carry;
+  const fromSavings = drawnTo(m, 'month');
+  const spendable = income - m.savingsTarget + carry + fromSavings;
   let planned = 0;
   let repeating = 0;
   const perCategory: Record<string, CategoryTotals> = {};
@@ -476,6 +532,7 @@ export function derive(m: Month, monthKey: string, carry = 0): Derived {
   const actual = log.reduce((s, e) => s + (e.amount || 0), 0);
   const lent = lentFrom(m, 'spend');
   const lentSavings = lentFrom(m, 'savings');
+  const savingsSpent = drawnTo(m, 'direct');
   const remaining = spendable - actual - lent;
   const received = (m.incomes || []).reduce((s, x) => s + (x.date != null ? (x.amount || 0) : 0), 0);
   const held = savingsHeld(m);
@@ -519,11 +576,13 @@ export function derive(m: Month, monthKey: string, carry = 0): Derived {
     actual,
     lent,
     lentSavings,
+    fromSavings,
+    savingsSpent,
     lentNames: (m.loans || []).filter((l) => l.from === 'spend').map(loanName),
     remaining,
     savingsHeld: held,
     savedOrHeld,
-    leftAfterSaved: carry + received - savedOrHeld - actual - lent - lentSavings,
+    leftAfterSaved: carry + received + fromSavings - savedOrHeld - actual - lent - lentSavings,
     committedLeft,
     safeRemaining,
     expectedByNow,
@@ -569,7 +628,7 @@ export function closeDate(monthKey: string): string {
 export function bookBalance(state: State, monthKey: string, saved: number): number {
   const m = state.months[monthKey];
   const at = closeDate(monthKey);
-  return deriveMonth(state, monthKey).carry + receivedUpto(m, at) - spentUpto(m, at) - saved;
+  return deriveMonth(state, monthKey).carry + receivedUpto(m, at) + broughtUpto(m, at) - spentUpto(m, at) - saved;
 }
 
 /* Sum of the plan lines that repeat each month. */
@@ -670,7 +729,7 @@ export type Tone = 'good' | 'warn' | 'bad';
 
 /* Nothing planned and nothing written: the month still needs setting up. */
 export function isBlank(m: Month): boolean {
-  return incomeTotal(m) === 0 && (m.log || []).length === 0 && (m.loans || []).length === 0 &&
+  return incomeTotal(m) === 0 && (m.log || []).length === 0 && (m.loans || []).length === 0 && (m.draws || []).length === 0 &&
     CATEGORIES.every((c) => (m.budget[c.key] || []).every((l) => !l.amount));
 }
 
@@ -713,7 +772,7 @@ export function streak(state: State): { text: string; warn: boolean } {
 }
 
 /* Lists inside a month that undo works on; a plan line list is `budget:<cat>`. */
-export type ListKey = 'log' | 'checks' | 'incomes' | 'loans' | `budget:${string}`;
+export type ListKey = 'log' | 'checks' | 'incomes' | 'loans' | 'draws' | `budget:${string}`;
 
 type Item = { id: string };
 
@@ -729,7 +788,7 @@ export type UndoStep =
   | { op: 'month'; key: string; value: Month };
 
 function listKeys(m: Month): ListKey[] {
-  return ['log', 'checks', 'incomes', 'loans', ...Object.keys(m.budget).map((c) => `budget:${c}` as ListKey)];
+  return ['log', 'checks', 'incomes', 'loans', 'draws', ...Object.keys(m.budget).map((c) => `budget:${c}` as ListKey)];
 }
 
 function listOf(m: Month, list: ListKey): Item[] {
@@ -738,14 +797,14 @@ function listOf(m: Month, list: ListKey): Item[] {
     if (!m.budget[cat]) m.budget[cat] = [];
     return m.budget[cat];
   }
-  const key = list as 'log' | 'checks' | 'incomes' | 'loans';
+  const key = list as 'log' | 'checks' | 'incomes' | 'loans' | 'draws';
   if (!m[key]) m[key] = [];
   return m[key];
 }
 
 function readList(m: Month, list: ListKey): Item[] {
   if (list.startsWith('budget:')) return m.budget[list.slice(7)] || [];
-  return m[list as 'log' | 'checks' | 'incomes' | 'loans'] || [];
+  return m[list as 'log' | 'checks' | 'incomes' | 'loans' | 'draws'] || [];
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -776,7 +835,7 @@ function diffList(month: string, list: ListKey, before: Item[], after: Item[]): 
   return [...removes, ...patches, ...inserts];
 }
 
-const LIST_FIELDS = new Set(['log', 'checks', 'incomes', 'loans', 'budget', 'loggedDays', 'savingsTarget']);
+const LIST_FIELDS = new Set(['log', 'checks', 'incomes', 'loans', 'draws', 'budget', 'loggedDays', 'savingsTarget']);
 
 function diffMonth(key: string, before: Month, after: Month): UndoStep[] {
   const steps: UndoStep[] = [];

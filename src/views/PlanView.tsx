@@ -89,6 +89,9 @@ export function PlanView({ m, d, onLoans }: { m: Month; d: Derived; onLoans: () 
               <div className={cn('font-fig text-3xl font-semibold', d.spendable < 0 ? 'text-danger' : 'text-primary')}>
                 {money(d.spendable)}
               </div>
+              {d.fromSavings > 0 && (
+                <div className="text-xs text-muted-foreground">সঞ্চয় থেকে আনা {money(d.fromSavings)} সহ</div>
+              )}
             </div>
           </div>
 
@@ -291,7 +294,7 @@ function Incomes({ m, d, locked }: { m: Month; d: Derived; locked: boolean }) {
       <PanelTitle
         action={
           <span className="text-sm text-muted-foreground">
-            এসেছে {money(d.received)}{d.expected > 0 ? ' · আসবে ' + money(d.expected) : ''}
+            এসেছে {money(d.received)}{d.expected > 0 ? ' · আসবে ' + money(d.expected) : ''}{d.fromSavings > 0 ? ' · সঞ্চয় থেকে আনা ' + money(d.fromSavings) : ''}
           </span>
         }
       >

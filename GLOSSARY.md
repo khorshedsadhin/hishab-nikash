@@ -8,10 +8,18 @@ Terms used across Hishab. Bangla UI words are shown in brackets.
 - **Savings target** (সঞ্চয়ের লক্ষ্য): what the month plans to set aside before spending.
 - **Savings held**: the savings target minus anything lent out of savings. Never below zero.
 - **Carry**: what a month starts with. It is the counted **starting cash** if one is set, otherwise the previous month's remaining money.
-- **Spendable**: income plus carry, minus the savings target. The pool the plan and the daily spending draw from.
+- **Spendable**: income plus carry plus savings brought into the month, minus the savings target. The pool the plan and the daily spending draw from.
 - **Committed**: what repeating budget lines still need this month. Only repeating lines are committed.
 - **Remaining**: spendable minus spending and minus money lent from spending.
-- **Left after saved**: what a month really kept: carry plus received income, minus savings, spending and everything lent.
+- **Left after saved**: what a month really kept: carry plus received income plus savings brought into the month, minus savings, spending and everything lent.
+
+## Savings draws
+
+- **Draw** (সঞ্চয় থেকে নেওয়া): money taken back out of savings. It has a date and lands in the month of that date.
+- **Direct draw** (সরাসরি খরচ): spent straight from savings. Savings goes down; the month's spendable, cash in hand and budget do not move.
+- **Brought-in draw** (খরচের টাকায় আনো): moved into the month's cash. Savings goes down; spendable and cash in hand go up from its date.
+- **Savings balance**: everything saved across all months, minus every draw. It can go below zero when months were not closed.
+- A locked month still takes draws, since a draw is a fact, not a plan edit.
 
 ## Loans
 

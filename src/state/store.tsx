@@ -1,8 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useReducer, useRef, type Dispatch, type ReactNode } from 'react';
 import { nextMonthKey, todayISO, uid } from '@/lib/dates';
 import {
-  applyInverse, blankMonth, canEdit, closePlan, expectedAt, inverseOf, makeNewMonth,
-  type EditKind, type CloseInput, type Loan, type Month, type State, type UndoStep
+  applyInverse, blankMonth, canEdit, closePlan, expectedAt, inverseOf, makeNewMonth, savingsBalance,
+  type EditKind, type CloseInput, type Draw, type Loan, type Month, type State, type UndoStep
 } from '@/lib/model';
 import { load, save } from '@/lib/storage';
 import { startSync, trackState } from '@/lib/sync';
@@ -19,6 +19,8 @@ export type Action =
   | { type: 'addIncome'; id?: string; name: string; amount: number; date: string | null; repeat: boolean; toSavings: number; loanId?: string }
   | { type: 'addLoan'; loan: Loan }
   | { type: 'deleteLoan'; id: string }
+  | { type: 'addDraw'; draw: Draw }
+  | { type: 'deleteDraw'; id: string }
   | { type: 'updateIncome'; id: string; name?: string; amount?: number }
   | { type: 'receiveIncome'; id: string; date: string | null }
   | { type: 'toggleIncomeRepeat'; id: string }
@@ -53,6 +55,8 @@ const EDIT_KIND: Record<Action['type'], EditKind | null> = {
   fillGap: 'fact',
   addLoan: 'fact',
   deleteLoan: 'fact',
+  addDraw: 'fact',
+  deleteDraw: 'fact',
   receiveIncome: 'fact',
   setCashStart: 'fact',
   setSaved: 'fact',
@@ -85,6 +89,8 @@ function touchedMonth(state: State, action: Action): Month | undefined {
       return state.months[action.date.slice(0, 7)];
     case 'addLoan':
       return state.months[action.loan.date.slice(0, 7)];
+    case 'addDraw':
+      return state.months[action.draw.date.slice(0, 7)];
     case 'addIncome':
       return state.months[action.date ? action.date.slice(0, 7) : state.activeMonth];
     default:
@@ -214,6 +220,20 @@ export function reducer(prev: State, action: Action): State {
       Object.values(state.months).forEach((x) => {
         x.incomes = x.incomes.filter((i) => i.loanId !== action.id);
       });
+      break;
+    }
+    /* A draw is cash or savings moving, not a plan edit, so a locked month still takes it. */
+    case 'addDraw': {
+      const target = state.months[action.draw.date.slice(0, 7)];
+      /* Savings cannot be drawn below zero. */
+      if (!target || action.draw.amount <= 0 || action.draw.amount > savingsBalance(prev)) return prev;
+      target.draws.push({ ...action.draw, name: action.draw.name.trim() });
+      break;
+    }
+    case 'deleteDraw': {
+      const owner = Object.values(state.months).find((x) => x.draws.some((d) => d.id === action.id));
+      if (!owner) return prev;
+      owner.draws = owner.draws.filter((d) => d.id !== action.id);
       break;
     }
     case 'addIncome': {

@@ -3,7 +3,7 @@ import { defaultDateIn, monthRange } from './dates';
 import { money } from './format';
 import {
   blankMonth, bookBalance, canClose, canEdit, closePlan, carryInto, derive, deriveMonth, expectedAt, headline, makeNewMonth,
-  isBlank, loanBook, loanName, loanRows, loanSourceLabel, loanTitle, migrate, repaymentFor, reconRows, savingsHeld, streak, tone, type CloseInput, type Month, type State
+  isBlank, savingsBalance, loanBook, loanName, loanRows, loanSourceLabel, loanTitle, migrate, repaymentFor, reconRows, savingsHeld, streak, tone, type CloseInput, type Month, type State
 } from './model';
 import { reducer, undoable, type Action } from '@/state/store';
 
@@ -587,6 +587,7 @@ describe('undo', () => {
     ];
     m.incomes.push({ id: 'X', name: 'income-x', amount: 300, date: null, repeat: false });
     m.loans = [{ id: 'L1', date: '2026-09-10', name: 'person-a', amount: 500, from: 'spend' }];
+    m.draws = [{ id: 'D1', date: '2026-09-09', name: 'item-b', amount: 100, to: 'direct' }];
     m.incomes.push({ id: 'R1', name: 'x', amount: 100, date: '2026-09-12', repeat: false, loanId: 'L1' });
     const aug = blankMonth();
     aug.incomes = [{ id: 'R0', name: 'x', amount: 50, date: '2026-08-30', repeat: false, loanId: 'L1' }];
@@ -612,7 +613,9 @@ describe('undo', () => {
     ['addSpend merged', { type: 'addSpend', date: '2026-09-15', cat: 'wants', amount: 20, pick: '', name: 'entry-2' }],
     ['addIncome', { type: 'addIncome', name: 'income-n', amount: 500, date: '2026-09-15', repeat: false, toSavings: 300 }],
     ['receiveIncome', { type: 'receiveIncome', id: 'X', date: '2026-09-15' }],
-    ['addLoan', { type: 'addLoan', loan: { id: 'L2', date: '2026-09-11', name: 'person-b', amount: 200, from: 'savings' } }]
+    ['addLoan', { type: 'addLoan', loan: { id: 'L2', date: '2026-09-11', name: 'person-b', amount: 200, from: 'savings' } }],
+    ['addDraw', { type: 'addDraw', draw: { id: 'D2', date: '2026-09-11', name: 'item-a', amount: 200, to: 'month' } }],
+    ['deleteDraw', { type: 'deleteDraw', id: 'D1' }]
   ];
 
   it.each(cases)('takes back %s exactly', (_name, action) => {
@@ -907,5 +910,107 @@ describe('loans', () => {
     const base = derive(m, '2026-09').week!.budget;
     m.loans = [{ ...lend('spend', 1000), date: '2026-09-10' }];
     expect(derive(m, '2026-09').week!.budget).toBeLessThan(base);
+  });
+});
+
+describe('savings draws', () => {
+  const stateWith = (m: Month): State => ({ activeMonth: '2026-09', months: { '2026-09': m } });
+  const draw = (to: 'direct' | 'month', amount = 500) => ({ id: 'D1', date: '2026-09-10', name: 'item-a', amount, to });
+
+  it('brings savings into the month: spendable and cash in hand go up', () => {
+    const m = september();
+    m.cashStart = 1000;
+    const base = derive(m, '2026-09', 1000);
+    const before = expectedAt(m, '2026-09-15');
+    m.draws = [draw('month')];
+    const d = derive(m, '2026-09', 1000);
+    expect(d.spendable).toBe(base.spendable + 500);
+    expect(d.remaining).toBe(base.remaining + 500);
+    expect(d.leftAfterSaved).toBe(base.leftAfterSaved + 500);
+    expect(d.fromSavings).toBe(500);
+    expect(expectedAt(m, '2026-09-15')).toBe(before! + 500);
+    expect(expectedAt(m, '2026-09-09')).toBe(expectedAt({ ...m, draws: [] }, '2026-09-09'));
+  });
+
+  it('spends savings directly: no month figure moves', () => {
+    const m = september();
+    m.cashStart = 1000;
+    const base = derive(m, '2026-09', 1000);
+    const before = expectedAt(m, '2026-09-15');
+    m.draws = [draw('direct')];
+    const d = derive(m, '2026-09', 1000);
+    expect(d.spendable).toBe(base.spendable);
+    expect(d.remaining).toBe(base.remaining);
+    expect(d.leftAfterSaved).toBe(base.leftAfterSaved);
+    expect(d.savingsSpent).toBe(500);
+    expect(expectedAt(m, '2026-09-15')).toBe(before);
+  });
+
+  it('counts a brought-in draw in the book balance', () => {
+    const state = stateWith(september());
+    const base = bookBalance(state, '2026-09', 0);
+    state.months['2026-09'].draws = [draw('month'), { ...draw('direct'), id: 'D2' }];
+    expect(bookBalance(state, '2026-09', 0)).toBe(base + 500);
+  });
+
+  it('subtracts every draw in every month from what was saved', () => {
+    const aug = blankMonth();
+    aug.saved = 3000;
+    aug.draws = [{ ...draw('direct', 400), date: '2026-08-20' }];
+    const sep = september();
+    sep.saved = 2000;
+    sep.draws = [draw('month', 600)];
+    expect(savingsBalance({ activeMonth: '2026-09', months: { '2026-08': aug, '2026-09': sep } })).toBe(4000);
+  });
+
+  it('takes a draw on a locked month, in the month of its date', () => {
+    const m = september();
+    m.locked = true;
+    const aug = blankMonth();
+    const state: State = { activeMonth: '2026-09', months: { '2026-09': m, '2026-08': aug } };
+    const next = reducer(state, { type: 'addDraw', draw: { ...draw('direct'), date: '2026-08-20' } });
+    expect(next.months['2026-08'].draws).toHaveLength(1);
+    expect(next.months['2026-09'].draws).toHaveLength(0);
+    const own = reducer(state, { type: 'addDraw', draw: draw('month') });
+    expect(own.months['2026-09'].draws).toHaveLength(1);
+  });
+
+  it('refuses a draw bigger than the savings balance', () => {
+    const m = september();
+    const state = stateWith(m);
+    expect(savingsBalance(state)).toBe(2000);
+    expect(reducer(state, { type: 'addDraw', draw: draw('direct', 2001) })).toBe(state);
+    expect(reducer(state, { type: 'addDraw', draw: draw('direct', 2000) }).months['2026-09'].draws).toHaveLength(1);
+  });
+
+  it('counts the savings a month holds until it is closed, and not a future month', () => {
+    const aug = blankMonth();
+    aug.savingsTarget = 1000;
+    const oct = blankMonth();
+    oct.savingsTarget = 5000;
+    const state: State = { activeMonth: '2026-09', months: { '2026-08': aug, '2026-09': september(), '2026-10': oct } };
+    expect(savingsBalance(state)).toBe(3000);
+  });
+
+  it('ignores an empty amount and an unknown month', () => {
+    const state = stateWith(september());
+    expect(reducer(state, { type: 'addDraw', draw: draw('direct', 0) })).toBe(state);
+    expect(reducer(state, { type: 'addDraw', draw: { ...draw('direct'), date: '2026-05-01' } })).toBe(state);
+  });
+
+  it('deletes a draw from any month', () => {
+    const m = september();
+    m.draws = [draw('month')];
+    const next = reducer(stateWith(m), { type: 'deleteDraw', id: 'D1' });
+    expect(next.months['2026-09'].draws).toEqual([]);
+  });
+
+  it('adds an empty draw list to old saves and keeps it out of the next month', () => {
+    const old: any = { activeMonth: '2026-09', months: { '2026-09': september() } };
+    delete old.months['2026-09'].draws;
+    expect(migrate(old).months['2026-09'].draws).toEqual([]);
+    const m = september();
+    m.draws = [draw('month')];
+    expect(makeNewMonth(m).draws).toEqual([]);
   });
 });
